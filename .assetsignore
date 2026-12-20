@@ -1,0 +1,17 @@
+# Only index.html, styles.css and app.js are public web assets.
+# Everything else in the repo root must not be uploaded as an asset.
+node_modules
+.wrangler
+.git
+index.js
+game.js
+game.test.js
+package.json
+package-lock.json
+wrangler.jsonc
+README.md
+.gitignore
+.assetsignore
+.dev.vars*
+.env*
+RULES-DRAFT.md
