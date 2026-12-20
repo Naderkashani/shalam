@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   GameError, addOrReconnectPlayer, applyAction, applyThousandRule,
-  botAction, checkGameEnd, createRoom, rankStrength, scoreHand, startGame,
+  botAction, checkGameEnd, createRoom, publicState, rankStrength, scoreHand, startGame,
   startNextHand, trickWinnerSeat,
 } from "./game.js";
 
@@ -71,6 +71,13 @@ test("full hand flow: bidding, exchange, mode, play, auto next hand", () => {
   assert.equal(room.hakemSeat, first);
   const hakem = bySeat(room, first);
   assert.equal(room.hands[hakem.id].length, 16);
+  // چهار کارت زمین در دست حاکم مشخص‌اند و بقیه آن‌ها را نمی‌بینند
+  const hakemView = publicState(room, hakem.id);
+  assert.equal(hakemView.groundCardIds.length, 4);
+  assert.ok(hakemView.groundCardIds.every((id) =>
+    hakemView.hand.some((c) => c.id === id)));
+  const other = room.players.find((p) => p.id !== hakem.id);
+  assert.deepEqual(publicState(room, other.id).groundCardIds, []);
   applyAction(room, hakem.id, {
     type: "discard",
     cards: room.hands[hakem.id].slice(0, 4).map((c) => c.id),

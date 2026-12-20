@@ -23,7 +23,78 @@ let countdownTimer = null;
 let lastAutoScoreKey = null; // جدول بعد هر دست فقط یک بار خودکار باز شود
 let scoresAutoOpened = false;
 let suppressClickUntil = 0; // بعد از درگ، کلیکِ اضافه ورق را بازی نکند
+let lastShuffleKey = null; // انیمیشن بر زدن برای هر دست یک بار
+let lastGroundKey = null; // نمایش ۴ کارت زمین برای هر دست یک بار
+let shuffleTimer = null;
+let groundTimer = null;
+let lastCardSoundAt = 0;
 
+/* ================= صدا (ساخته‌شده با WebAudio، بدون فایل) ================= */
+let audioCtx = null;
+let soundOn = localStorage.getItem("shalam-sound") !== "0";
+function updateSoundBtn() { $("soundBtn").textContent = soundOn ? "🔊" : "🔇"; }
+function ensureAudio() {
+  if (!soundOn) return null;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  } catch { return null; }
+}
+window.addEventListener("pointerdown", ensureAudio);
+$("soundBtn").onclick = () => {
+  soundOn = !soundOn;
+  localStorage.setItem("shalam-sound", soundOn ? "1" : "0");
+  updateSoundBtn();
+  if (soundOn) { ensureAudio(); playCardSound(true); }
+};
+updateSoundBtn();
+
+function noiseBurst(at, dur, freq, gainVal, pan = 0) {
+  const ctx = audioCtx;
+  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+  const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = ctx.createBufferSource(); src.buffer = buffer;
+  const filter = ctx.createBiquadFilter(); filter.type = "bandpass";
+  filter.frequency.value = freq; filter.Q.value = 0.8;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(gainVal, at);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + dur);
+  let out = gain;
+  if (ctx.createStereoPanner) {
+    const panner = ctx.createStereoPanner(); panner.pan.value = pan;
+    gain.connect(panner); out = panner;
+  }
+  src.connect(filter); filter.connect(gain); out.connect(ctx.destination);
+  src.start(at);
+}
+function playShuffleSound() {
+  if (!ensureAudio()) return;
+  const t = audioCtx.currentTime + 0.02;
+  // صدای ریفل: ضربه‌های ریز یکی‌درمیان چپ و راست
+  for (let i = 0; i < 16; i++)
+    noiseBurst(t + i * 0.055, 0.045, 2600 + Math.random() * 1800, 0.16, i % 2 ? 0.55 : -0.55);
+  // پخش کارت‌ها به چهار طرف
+  for (let i = 0; i < 8; i++)
+    noiseBurst(t + 0.95 + i * 0.09, 0.07, 1800 + Math.random() * 900, 0.2, (i % 4 - 1.5) / 2);
+}
+function playCardSound(force = false) {
+  const now = Date.now();
+  if (!force && now - lastCardSoundAt < 350) return;
+  lastCardSoundAt = now;
+  if (!ensureAudio()) return;
+  const t = audioCtx.currentTime + 0.01;
+  noiseBurst(t, 0.09, 3200, 0.32, 0); // تقه‌ی انداختن ورق
+  noiseBurst(t + 0.035, 0.12, 900, 0.18, 0); // صدای خوابیدن روی میز
+}
+function playSelectSound() {
+  if (!ensureAudio()) return;
+  noiseBurst(audioCtx.currentTime + 0.01, 0.05, 2400, 0.12, 0);
+}
+
+/* ================= اتصال ================= */
 function toast(msg) {
   const t = $("toast");
   t.textContent = msg;
@@ -75,8 +146,9 @@ function connect() {
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "state") {
+      const prev = state;
       state = msg.state;
-      render();
+      render(prev);
     } else if (msg.type === "chat") {
       if (msg.message.playerId !== playerId) {
         const pop = $("chatPopup");
@@ -108,33 +180,57 @@ function escapeHtml(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-function cardHtml(card, cls = "") {
+/* ================= کارت و صندلی ================= */
+function cardHtml(card, cls = "", style = "") {
   const red = card.suit === "hearts" || card.suit === "diamonds";
-  return `<div class="card ${red ? "red" : ""} ${cls}" data-card="${card.id}">
-    <span class="r">${card.rank}</span><span class="s">${SUIT[card.suit]}</span></div>`;
+  const suit = SUIT[card.suit];
+  const corner = `<span class="r">${card.rank}</span><span class="s">${suit}</span>`;
+  const face = ["J", "Q", "K"].includes(card.rank);
+  const pip = face
+    ? `<span class="pip face">${card.rank}<small>${suit}</small></span>`
+    : `<span class="pip">${suit}</span>`;
+  const mark = cls.includes("groundCard") ? `<span class="groundMark">★</span>` : "";
+  return `<div class="card ${red ? "red" : ""} ${cls}" data-card="${card.id}" ${style ? `style="${style}"` : ""}>
+    <span class="corner tl">${corner}</span>${pip}<span class="corner br">${corner}</span>${mark}</div>`;
 }
 
 function playerAt(seat) {
   return state.players.find((p) => p.seat === seat);
 }
 
+function avatarHtml(p) {
+  const inner = p.isBot ? "🤖" : escapeHtml([...p.name.trim()][0] || "؟");
+  return `<span class="avatar av${p.seat}">${inner}</span>`;
+}
+
+function isTurnSeat(seat) {
+  if (["bidding", "playing"].includes(state.phase)) return state.turnSeat === seat;
+  if (["exchange", "ground", "mode"].includes(state.phase)) return state.hakemSeat === seat;
+  return false;
+}
+
 function seatHtml(seat) {
   const p = playerAt(seat);
-  if (!p) return `<span class="who" style="opacity:.5">صندلی خالی</span>`;
+  if (!p) return `<span class="who" style="opacity:.5"><span class="name">خالی</span></span>`;
   const tags = [];
   if (state.dealerSeat === seat && state.phase !== "lobby") tags.push(`<span class="tag">دیلر</span>`);
-  if (state.hakemSeat === seat) tags.push(`<span class="tag gold">حاکم ${bidLabel(state.contract)}</span>`);
+  if (state.hakemSeat === seat && state.contract)
+    tags.push(`<span class="tag gold">حاکم ${bidLabel(state.contract)}</span>`);
   if (state.bidding) {
     const last = [...state.bidding.bids].reverse().find((b) => b.seat === seat);
     if (last?.kind === "pass") tags.push(`<span class="tag pass">پاس</span>`);
     else if (last) tags.push(`<span class="tag gold">${bidLabel(last)}</span>`);
   }
-  if (p.isBot) tags.push(`<span class="tag">بات</span>`);
   if (!p.connected) tags.push(`<span class="tag pass">قطع</span>`);
   const backs = p.id !== playerId && p.cardCount
-    ? `<div class="backs">${"🂠".repeat(Math.min(p.cardCount, 12))}</div>` : "";
-  return `<span class="who ${p.connected ? "" : "offline"}">${escapeHtml(p.name)}${p.id === playerId ? " (تو)" : ""}</span>
+    ? `<div class="backs">${`<span class="miniBack"></span>`.repeat(Math.min(p.cardCount, 12))}</div>` : "";
+  return `<span class="who ${p.connected ? "" : "offline"}">${avatarHtml(p)}<span class="lamp"></span><span class="name">${escapeHtml(p.name)}${p.id === playerId ? " (تو)" : ""}</span></span>
     <div class="tags">${tags.join("")}</div>${backs}`;
+}
+
+// جای هر نفر نسبت به من: خودم پایین، یارم بالا، حریف‌ها چپ و راست
+function relPos(seat) {
+  return ["bottom", "right", "top", "left"][(seat - state.you.seat + 4) % 4];
 }
 
 function legalCardIds() {
@@ -152,53 +248,109 @@ function legalCardIds() {
   return new Set(hand.map((c) => c.id));
 }
 
-function render() {
+/* ================= انیمیشن بر زدن و زمین ================= */
+function showShuffle() {
+  const fx = $("tableFx");
+  const dirs = [[0, -150, 0], [130, 0, 90], [0, 150, 0], [-130, 0, -90]];
+  const deal = Array.from({ length: 12 }, (_, i) => {
+    const [dx, dy, rot] = dirs[i % 4];
+    return `<span class="dealCard" style="--dx:${dx}px;--dy:${dy}px;--rot:${rot}deg;--delay:${0.95 + i * 0.07}s"></span>`;
+  }).join("");
+  fx.innerHTML = `<div class="shuffleBox"><span class="deckStack left"></span><span class="deckStack right"></span>${deal}</div>
+    <span class="fxLabel">بر می‌زنم…</span>`;
+  fx.classList.remove("hidden");
+  playShuffleSound();
+  clearTimeout(shuffleTimer);
+  shuffleTimer = setTimeout(() => { fx.classList.add("hidden"); fx.innerHTML = ""; }, 1900);
+}
+
+function showGroundReveal(cards) {
+  const fx = $("groundFx");
+  fx.classList.remove("hidden", "leaving");
+  fx.innerHTML = `<div class="groundReveal">${cards.map((c) => cardHtml(c, "groundCard")).join("")}</div>
+    <span class="fxLabel">★ کارت‌های زمین</span>`;
+  playCardSound(true);
+  clearTimeout(groundTimer);
+  groundTimer = setTimeout(() => {
+    fx.classList.add("leaving"); // کارت‌ها پرواز می‌کنند سمت دست حاکم
+    setTimeout(() => { fx.classList.add("hidden"); fx.classList.remove("leaving"); fx.innerHTML = ""; }, 520);
+  }, 1800);
+}
+
+function maybeFx(prev) {
+  // شروع هر دست: بر زدن و پخش کارت، با صدا
+  if (state.phase === "bidding" && state.bidding && state.bidding.bids.length === 0) {
+    const key = `${state.code}-${state.handNumber}`;
+    if (key !== lastShuffleKey) { lastShuffleKey = key; showShuffle(); }
+  }
+  // حاکم شدم: ۴ کارت زمین اول وسط میز، بعد می‌آیند توی دستم با نشان ★
+  if (state.phase === "exchange" && state.you.seat === state.hakemSeat &&
+      (state.groundCardIds || []).length === 4) {
+    const key = `${state.code}-${state.handNumber}`;
+    if (key !== lastGroundKey) {
+      lastGroundKey = key;
+      const cards = state.groundCardIds
+        .map((id) => state.hand.find((c) => c.id === id)).filter(Boolean);
+      if (cards.length === 4) showGroundReveal(cards);
+    }
+  }
+  // صدای انداختن ورق بقیه
+  if (prev && state.phase === "playing" && state.trick.length > (prev.trick?.length || 0))
+    playCardSound();
+}
+
+/* ================= رندر ================= */
+function render(prev = null) {
   if (!state) return;
   const me = state.you;
   const myTeam = me.team;
 
-  // نوار امتیاز: تیم من اول
-  $("scoreBar").textContent =
-    `تیم ما ${fa(state.scores[myTeam])} — ${fa(state.scores[1 - myTeam])} تیم حریف` +
+  // نوار امتیاز: هر عدد در سلول جدا
+  $("scoreBar").innerHTML =
+    `<span class="scoreCell"><small>تیم ما</small><b>${fa(state.scores[myTeam])}</b></span>` +
+    `<span class="scoreCell"><small>تیم حریف</small><b>${fa(state.scores[1 - myTeam])}</b></span>` +
     (state.phase === "playing"
-      ? ` | این دست: ما ${fa(state.capturedPoints[myTeam])}، حریف ${fa(state.capturedPoints[1 - myTeam])}`
+      ? `<span class="scoreCell now"><small>این دست</small><b>${fa(state.capturedPoints[myTeam])} · ${fa(state.capturedPoints[1 - myTeam])}</b></span>`
       : "");
 
-  // بنر وضعیت
-  let banner = "";
-  if (state.notice) banner = escapeHtml(state.notice);
+  // بنر کوتاه وضعیت
+  const chips = [];
+  if (state.notice) chips.push(escapeHtml(state.notice));
   else if (state.phase === "bidding") {
     const cur = state.bidding.current;
-    banner = cur
-      ? `خوانده‌ی فعلی: <b>${bidLabel(cur)}</b> (${escapeHtml(playerAt(cur.seat)?.name || "")})`
-      : "مزایده شروع شد؛ از پایه (۱۰۰) به بالا";
+    if (cur) chips.push(`خوانده: <b>${bidLabel(cur)}</b>`, escapeHtml(playerAt(cur.seat)?.name || ""));
+    else chips.push("مزایده");
   } else if (state.contract && state.phase !== "lobby") {
-    banner = `حاکم: <b>${escapeHtml(playerAt(state.hakemSeat)?.name || "")}</b> با <b>${bidLabel(state.contract)}</b>`;
+    chips.push(`حاکم: <b>${escapeHtml(playerAt(state.hakemSeat)?.name || "")}</b>`);
+    chips.push(`<b>${bidLabel(state.contract)}</b>`);
     if (state.mode)
-      banner += ` | مدل: <b>${MODE_FA[state.mode]}${state.mode === "normal" ? "، حکم " + SUIT_FA[state.trump] : ""}</b>`;
+      chips.push(state.mode === "normal" ? `حکم <b>${SUIT_FA[state.trump]}</b>` : `<b>${MODE_FA[state.mode]}</b>`);
   }
-  $("banner").innerHTML = banner;
+  $("banner").innerHTML = chips.map((c) => `<span class="chipInfo">${c}</span>`).join("");
 
-  // صندلی‌ها: خودم پایین، یارم بالا
+  // صندلی‌ها: خودم پایین، یارم بالا؛ چراغ نوبت کنار اسم
   const rel = { seatBottom: me.seat, seatTop: (me.seat + 2) % 4, seatRight: (me.seat + 1) % 4, seatLeft: (me.seat + 3) % 4 };
   for (const [el, seat] of Object.entries(rel)) {
     $(el).innerHTML = seatHtml(seat);
-    $(el).classList.toggle("turn", state.turnSeat === seat &&
-      ["bidding", "playing"].includes(state.phase));
+    $(el).classList.toggle("turn", isTurnSeat(seat));
   }
 
-  // مرکز میز
+  // مرکز میز: ورق هر نفر جلوی خودش، نه کنار هم
   const center = $("center");
   const plays = state.trick.length ? state.trick : state.lastTrick?.plays || [];
   if (state.phase === "playing" && plays.length) {
     center.innerHTML = plays.map((t) =>
-      `<div class="trickPlay">${cardHtml(t.card, "small" +
-        (!state.trick.length && state.lastTrick.winnerSeat === t.seat ? " win" : ""))}
-       <span>${escapeHtml(playerAt(t.seat)?.name || "")}</span></div>`).join("");
+      `<div class="trickPlay pos-${relPos(t.seat)}">${cardHtml(t.card, "small" +
+        (!state.trick.length && state.lastTrick.winnerSeat === t.seat ? " win" : ""))}</div>`).join("");
+  } else if (state.phase === "ground" && state.ground) {
+    center.innerHTML = `<div class="groundFan">${state.ground.map((c) => cardHtml(c, "small groundCard")).join("")}</div>`;
   } else if (state.phase === "lobby") {
-    center.innerHTML = `<div class="msg">کد اتاق<br><span class="roomCode">${state.code}</span><br>${fa(state.players.length)} از ۴ صندلی پره</div>`;
+    center.innerHTML = `<div class="msg"><span><span class="roomCode">${state.code}</span><br>${fa(state.players.length)} از ۴</span></div>`;
   } else if (state.phase === "bidding") {
-    center.innerHTML = `<div class="msg">${state.turnSeat === me.seat ? "نوبت خواندن توئه 👇" : `منتظر ${escapeHtml(playerAt(state.turnSeat)?.name || "")}…`}</div>`;
+    const cur = state.bidding.current;
+    center.innerHTML = `<div class="msg"><span>${cur
+      ? `<span class="bigBid">${bidLabel(cur)}</span><br>${escapeHtml(playerAt(cur.seat)?.name || "")}`
+      : `<span class="bigBid">مزایده</span>`}</span></div>`;
   } else {
     center.innerHTML = "";
   }
@@ -208,6 +360,7 @@ function render() {
   renderChat();
   renderScores();
   maybeAutoShowScores();
+  maybeFx(prev);
 }
 
 // بعد از هر دست، جدول امتیاز یک بار خودش برای همه باز می‌شود؛
@@ -253,23 +406,23 @@ function renderPanel() {
           ? `<button class="miniBtn danger" data-remove-bot="${seat}">حذف بات</button>`
           : "";
       return `<div class="lobbySeat ${swapSel === seat ? "sel" : ""}" data-seat="${seat}">
-        <b>${p ? escapeHtml(p.name) : "— خالی —"}</b>
-        <small>تیم ${fa(seat % 2 + 1)}${p?.isHost ? " · سازنده" : ""}${p?.isBot ? " · بات" : ""}</small>
+        ${p ? avatarHtml(p) : `<span class="avatar" style="background:#455a4e">؟</span>`}
+        <b>${p ? escapeHtml(p.name) : "خالی"}</b>
+        <small>تیم ${fa(seat % 2 + 1)}${p?.isHost ? " · سازنده" : ""}</small>
         ${botBtn}</div>`;
     }).join("");
     const full = state.players.length === 4;
     panel.innerHTML = `<div class="panelBox">
       <h3>اتاق ${state.code}</h3>
       <div class="lobbyList">${seats}</div>
-      ${isHost ? `<p class="hint">صندلی خالی رو با بات پر کن یا لینک دعوت بفرست. برای جابه‌جایی جای دو نفر، روی هر دو بزن؛ یارها روبه‌روی همن.</p>` : ""}
       <div class="btnRow">
         <button id="shareBtn">📤 لینک دعوت</button>
         ${isHost && !full ? `<button id="fillBotsBtn">🤖 بقیه رو بات بیار</button>` : ""}
       </div>
       ${isHost
         ? `<button id="startBtn" class="primary big" ${full ? "" : "disabled"}>
-             ${full ? "شروع بازی 🂡" : `منتظر پر شدن صندلی‌ها… (${fa(state.players.length)}/۴)`}</button>`
-        : `<p>منتظر شروع بازی توسط سازنده‌ی اتاق…</p>`}
+             ${full ? "شروع بازی 🂡" : `منتظر بازیکن… (${fa(state.players.length)}/۴)`}</button>`
+        : `<p>منتظر سازنده‌ی اتاق…</p>`}
     </div>`;
     $("shareBtn").onclick = async () => {
       const url = `${location.origin}/?room=${state.code}`;
@@ -277,7 +430,7 @@ function renderPanel() {
       else { await navigator.clipboard.writeText(url); toast("لینک دعوت کپی شد ✅"); }
     };
     if (isHost) {
-      $("startBtn").onclick = () => send({ type: "start" });
+      $("startBtn").onclick = () => { ensureAudio(); send({ type: "start" }); };
       const fillBtn = $("fillBotsBtn");
       if (fillBtn) fillBtn.onclick = () => act({ type: "fillBots" });
       panel.querySelectorAll("[data-add-bot]").forEach((b) => {
@@ -310,6 +463,7 @@ function renderPanel() {
     panel.innerHTML = `<div class="panelBox"><h3>چقدر می‌خونی؟</h3><div class="chips">${chips.join("")}</div></div>`;
     panel.querySelectorAll("[data-bid]").forEach((b) => {
       b.onclick = () => {
+        playSelectSound();
         const v = b.dataset.bid;
         if (v === "pass") act({ type: "bid", kind: "pass" });
         else if (v === "shalam" || v === "sarshalam") act({ type: "bid", kind: v });
@@ -321,20 +475,19 @@ function renderPanel() {
 
   if (state.phase === "exchange") {
     panel.innerHTML = me.seat === state.hakemSeat
-      ? `<div class="panelBox"><h3>۴ کارت زمین بذار (${fa(selected.size)}/۴ انتخاب شده)</h3>
+      ? `<div class="panelBox"><h3>۴ کارت زمین (${fa(selected.size)}/۴)</h3>
          <button id="discardBtn" class="primary big" ${selected.size !== 4 ? "disabled" : ""}>زمین بذار</button></div>`
       : `<div class="panelBox">حاکم داره زمین می‌ذاره…</div>`;
     const btn = $("discardBtn");
-    if (btn) btn.onclick = () => { act({ type: "discard", cards: [...selected] }); selected.clear(); };
+    if (btn) btn.onclick = () => { playCardSound(true); act({ type: "discard", cards: [...selected] }); selected.clear(); };
     return;
   }
 
   if (state.phase === "ground") {
     panel.innerHTML = me.seat === state.hakemSeat
-      ? `<div class="panelBox"><h3>سرشلم! این ۴ کارت زمینه (عوض نمی‌شن):</h3>
-         <div class="chips">${(state.ground || []).map((c) => cardHtml(c, "small")).join("")}</div>
-         <button id="ackBtn" class="primary big">دیدم، بریم مدل رو انتخاب کنم</button></div>`
-      : `<div class="panelBox">حاکم سرشلم داره زمین رو نگاه می‌کنه…</div>`;
+      ? `<div class="panelBox"><h3>کارت‌های زمین</h3>
+         <button id="ackBtn" class="primary big">دیدم</button></div>`
+      : `<div class="panelBox">حاکم داره زمین رو نگاه می‌کنه…</div>`;
     const btn = $("ackBtn");
     if (btn) btn.onclick = () => act({ type: "ackGround" });
     return;
@@ -342,20 +495,19 @@ function renderPanel() {
 
   if (state.phase === "mode") {
     if (me.seat !== state.hakemSeat) {
-      panel.innerHTML = `<div class="panelBox">حاکم داره مدل دست رو انتخاب می‌کنه…</div>`;
+      panel.innerHTML = `<div class="panelBox">حاکم داره مدل رو انتخاب می‌کنه…</div>`;
       return;
     }
     const suitsInHand = [...new Set(state.hand.map((c) => c.suit))];
-    panel.innerHTML = `<div class="panelBox"><h3>مدل این دست؟</h3>
-      <p class="hint">عادی: حکم رو انتخاب کن (برگ اولت باید حکم باشه)</p>
+    panel.innerHTML = `<div class="panelBox"><h3>حکم یا مدل؟</h3>
       <div class="modeBtns">${suitsInHand.map((s) =>
-        `<button data-mode="normal" data-suit="${s}">${SUIT_FA[s]}</button>`).join("")}</div>
+        `<button data-mode="normal" data-suit="${s}" class="${s === "hearts" || s === "diamonds" ? "redSuit" : ""}">${SUIT_FA[s]}</button>`).join("")}</div>
       <div class="modeBtns">
-        <button data-mode="nares">نرس (۲ بالاترین)</button>
-        <button data-mode="as-nares">آس‌نرس (آس بالاترین)</button>
+        <button data-mode="nares" class="altMode">نرس</button>
+        <button data-mode="as-nares" class="altMode">آس‌نرس</button>
       </div></div>`;
     panel.querySelectorAll("[data-mode]").forEach((b) => {
-      b.onclick = () => act({ type: "chooseMode", mode: b.dataset.mode, suit: b.dataset.suit });
+      b.onclick = () => { playSelectSound(); act({ type: "chooseMode", mode: b.dataset.mode, suit: b.dataset.suit }); };
     });
     return;
   }
@@ -363,19 +515,19 @@ function renderPanel() {
   if (state.phase === "handEnd" && state.lastResult) {
     const r = state.lastResult;
     const myTeam = me.team;
-    panel.innerHTML = `<div class="panelBox"><h3>دست ${fa(r.handNumber)} تموم شد — ${escapeHtml(r.label)}</h3>
-      <div class="resultLine">
-        امتیاز خام: تیم ما <b>${fa(r.raw[myTeam])}</b>، حریف <b>${fa(r.raw[1 - myTeam])}</b><br>
-        این دست: ما <b>${r.delta[myTeam] >= 0 ? "+" : ""}${fa(r.delta[myTeam])}</b>،
-        حریف <b>${r.delta[1 - myTeam] >= 0 ? "+" : ""}${fa(r.delta[1 - myTeam])}</b><br>
-        مجموع: ما <b>${fa(state.scores[myTeam])}</b> — حریف <b>${fa(state.scores[1 - myTeam])}</b><br>
-        <small id="nextIn"></small>
-      </div></div>`;
+    panel.innerHTML = `<div class="panelBox"><h3>دست ${fa(r.handNumber)} · ${escapeHtml(r.label)}</h3>
+      <div class="resultGrid">
+        <span class="cell"><small>این دست · ما</small><b>${r.delta[myTeam] >= 0 ? "+" : ""}${fa(r.delta[myTeam])}</b></span>
+        <span class="cell"><small>این دست · حریف</small><b>${r.delta[1 - myTeam] >= 0 ? "+" : ""}${fa(r.delta[1 - myTeam])}</b></span>
+        <span class="cell"><small>مجموع · ما</small><b>${fa(state.scores[myTeam])}</b></span>
+        <span class="cell"><small>مجموع · حریف</small><b>${fa(state.scores[1 - myTeam])}</b></span>
+      </div>
+      <small id="nextIn"></small></div>`;
     const tick = () => {
       const el = $("nextIn");
       if (!el) return clearInterval(countdownTimer);
       const s = Math.max(0, Math.ceil((state.nextHandAt - Date.now()) / 1000));
-      el.textContent = `دست بعدی خودکار شروع می‌شه… ${fa(s)} ثانیه`;
+      el.textContent = `دست بعدی: ${fa(s)} ثانیه`;
     };
     tick();
     countdownTimer = setInterval(tick, 500);
@@ -385,7 +537,10 @@ function renderPanel() {
   if (state.phase === "finished") {
     const won = state.winnerTeam === me.team;
     panel.innerHTML = `<div class="panelBox"><h3>${won ? "🏆 بردیم!" : "باختیم 😅"}</h3>
-      <div class="resultLine">امتیاز نهایی: ما <b>${fa(state.scores[me.team])}</b> — حریف <b>${fa(state.scores[1 - me.team])}</b></div>
+      <div class="resultGrid" style="grid-template-columns:1fr 1fr">
+        <span class="cell"><small>ما</small><b>${fa(state.scores[me.team])}</b></span>
+        <span class="cell"><small>حریف</small><b>${fa(state.scores[1 - me.team])}</b></span>
+      </div>
       ${isHost ? `<button id="rematchBtn" class="primary big">بازی جدید</button>
                   <button id="lobbyBtn" class="big">برگرد به لابی</button>`
                : `<p>منتظر سازنده‌ی اتاق…</p>`}
@@ -398,79 +553,148 @@ function renderPanel() {
   }
 
   panel.innerHTML = state.phase === "playing" && state.turnSeat === me.seat
-    ? `<div class="hintBar">نوبت توئه؛ ورق رو بکش بنداز وسط 👆 یا روش بزن</div>`
+    ? `<div class="hintBar"><span>نوبت توئه 👆</span></div>`
     : "";
 }
 
 function renderHand() {
   const hand = $("hand");
   const legal = legalCardIds();
-  hand.className = legal ? "myTurn" : "";
-  hand.id = "hand";
-  // پهنای ورق‌ها طوری حساب می‌شود که هر ۱۲ (یا ۱۶) ورق بدون اسکرول جا شود.
+  const groundIds = new Set(state.groundCardIds || []);
+  // ورق‌ها بزرگ‌اند و روی هم می‌افتند، ولی گوشه‌ی عدد و خال هر ورق دیده می‌شود.
   const n = Math.max(state.hand.length, 1);
-  const cw = Math.min(56, (Math.min(window.innerWidth, 560) - 24) / (1 + (n - 1) * 0.55));
+  const avail = Math.min(window.innerWidth, 560) - 14;
+  const cw = Math.min(68, avail / (1 + (n - 1) * 0.42));
   hand.style.setProperty("--cw", cw + "px");
-  hand.innerHTML = state.hand.map((c) =>
-    cardHtml(c, `${selected.has(c.id) ? "sel" : ""} ${legal && !legal.has(c.id) ? "illegal" : ""}`)
-  ).join("");
+  hand.innerHTML = state.hand.map((c, i) => {
+    const isLegal = legal?.has(c.id);
+    const isSel = selected.has(c.id);
+    // کارت مجاز همیشه روی کارت‌های غیرمجاز است و بالاتر می‌ایستد تا انتخاب شود.
+    const z = isSel ? 50 + i : isLegal ? 30 + i : i + 1;
+    const cls = [
+      isSel ? "sel" : "",
+      legal ? (isLegal ? "legal" : "illegal") : "",
+      groundIds.has(c.id) ? "groundCard" : "",
+    ].join(" ");
+    return cardHtml(c, cls, `z-index:${z}`);
+  }).join("");
   hand.querySelectorAll(".card").forEach((el) => {
-    if (legal) attachDrag(el, legal);
+    const id = el.dataset.card;
+    if (legal?.has(id)) attachDrag(el);
     el.onclick = () => {
       if (Date.now() < suppressClickUntil) return;
-      const id = el.dataset.card;
       if (state.phase === "exchange" && state.you.seat === state.hakemSeat) {
         if (selected.has(id)) selected.delete(id);
         else if (selected.size < 4) selected.add(id);
+        playSelectSound();
         render();
       } else if (legal) {
-        if (!legal.has(id)) return toast("این کارت رو الان نمی‌تونی بیای.");
-        act({ type: "play", card: id });
+        if (!legal.has(id)) {
+          el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake");
+          return toast("این کارت رو الان نمی‌تونی بیای.");
+        }
+        flyToTable(el, () => act({ type: "play", card: id }));
       }
     };
   });
 }
 
-// درگ‌ودراپ ورق وسط میز (لمسی و موس)؛ تپ کردن هم همچنان کار می‌کند.
-function attachDrag(el, legal) {
+/* ================= درگ واقعی ورق ================= */
+function trickTarget(el) {
+  const r = $("table").getBoundingClientRect();
+  return {
+    left: r.left + r.width / 2 - el.offsetWidth / 2,
+    top: r.bottom - el.offsetHeight - r.height * 0.16,
+  };
+}
+
+// تپ: ورق با انیمیشن پرواز می‌کند وسط میز
+function flyToTable(el, done) {
+  const rect = el.getBoundingClientRect();
+  const clone = el.cloneNode(true);
+  clone.className = el.className + " flyingCard";
+  clone.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;font-size:${getComputedStyle(el).fontSize}`;
+  document.body.appendChild(clone);
+  el.style.visibility = "hidden";
+  playCardSound(true);
+  requestAnimationFrame(() => {
+    const t = trickTarget(clone);
+    clone.style.left = t.left + "px";
+    clone.style.top = t.top + "px";
+  });
+  setTimeout(() => { clone.remove(); done(); }, 200);
+}
+
+// درگ: خودِ ورق با انگشت حرکت می‌کند، نه یک شبح جدا
+function attachDrag(el) {
   el.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     const id = el.dataset.card;
     const startX = e.clientX, startY = e.clientY;
-    let ghost = null;
+    const rect = el.getBoundingClientRect();
+    const grabX = startX - rect.left, grabY = startY - rect.top;
+    let dragging = false;
+    let placeholder = null;
+
+    const inTable = (x, y) => {
+      const r = $("table").getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    };
     const move = (ev) => {
-      if (!ghost && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 12) return;
-      if (!ghost) {
-        ghost = el.cloneNode(true);
-        ghost.className = el.className + " dragGhost";
-        ghost.style.width = el.offsetWidth + "px";
-        ghost.style.height = el.offsetHeight + "px";
-        document.body.appendChild(ghost);
-        el.classList.add("dragging");
-        $("table").classList.add("dropTarget");
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 9) return;
+        dragging = true;
+        suppressClickUntil = Date.now() + 600;
+        placeholder = document.createElement("div");
+        placeholder.className = "dragPlaceholder";
+        placeholder.style.width = rect.width + "px";
+        placeholder.style.height = rect.height + "px";
+        placeholder.style.marginLeft = getComputedStyle(el).marginLeft;
+        el.before(placeholder);
+        document.body.appendChild(el);
+        el.classList.add("draggingCard");
+        el.style.width = rect.width + "px";
+        el.style.height = rect.height + "px";
+        playSelectSound();
       }
-      ghost.style.left = ev.clientX + "px";
-      ghost.style.top = ev.clientY + "px";
+      el.style.left = (ev.clientX - grabX) + "px";
+      el.style.top = (ev.clientY - grabY) + "px";
+      $("table").classList.toggle("dropTarget", inTable(ev.clientX, ev.clientY));
       ev.preventDefault();
     };
-    const up = (ev) => {
+    const finish = (ev, cancelled) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-      if (!ghost) return; // تپ ساده بود؛ onclick خودش بازی می‌کند
-      ghost.remove();
-      el.classList.remove("dragging");
+      window.removeEventListener("pointercancel", cancel);
+      if (!dragging) return; // تپ ساده بود؛ onclick خودش بازی می‌کند
       $("table").classList.remove("dropTarget");
-      suppressClickUntil = Date.now() + 400;
-      const r = $("table").getBoundingClientRect();
-      const inside = ev.clientX >= r.left && ev.clientX <= r.right &&
-        ev.clientY >= r.top && ev.clientY <= r.bottom;
-      if (!inside) return; // بیرون میز رها شد؛ ورق برمی‌گردد سر جاش
-      if (!legal.has(id)) return toast("این کارت رو الان نمی‌تونی بیای.");
-      act({ type: "play", card: id });
+      suppressClickUntil = Date.now() + 600;
+      el.classList.remove("draggingCard");
+      el.classList.add("flyingCard");
+      if (!cancelled && inTable(ev.clientX, ev.clientY)) {
+        // رها شد وسط میز: ورق می‌نشیند جلوی خودم و بازی می‌شود
+        const t = trickTarget(el);
+        playCardSound(true);
+        requestAnimationFrame(() => {
+          el.style.left = t.left + "px";
+          el.style.top = t.top + "px";
+        });
+        setTimeout(() => { el.remove(); placeholder?.remove(); act({ type: "play", card: id }); }, 200);
+      } else {
+        // بیرون میز: ورق با انیمیشن برمی‌گردد سر جایش در دست
+        const back = placeholder.getBoundingClientRect();
+        requestAnimationFrame(() => {
+          el.style.left = back.left + "px";
+          el.style.top = back.top + "px";
+        });
+        setTimeout(() => { el.remove(); renderHand(); }, 210);
+      }
     };
+    const up = (ev) => finish(ev, false);
+    const cancel = (ev) => finish(ev, true);
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    window.addEventListener("pointercancel", cancel);
   });
 }
 
@@ -483,23 +707,26 @@ function renderChat() {
 
 function renderScores() {
   const myTeam = state.you.team;
+  // هر امتیاز در سلول جدا؛ هیچ دو عددی با خط فاصله به هم نچسبیده‌اند
   const rows = state.history.map((h) => `<tr>
-    <td>${h.handNumber ? fa(h.handNumber) : "—"}</td>
-    <td>${escapeHtml(h.label)}${h.contract ? ` (${bidLabel(h.contract)})` : ""}</td>
+    <td>${h.handNumber ? fa(h.handNumber) : "اصلاح"}</td>
+    <td>${escapeHtml(h.label)}${h.contract ? `<br><small>${bidLabel(h.contract)}</small>` : ""}</td>
     <td>${h.delta[myTeam] >= 0 ? "+" : ""}${fa(h.delta[myTeam])}</td>
     <td>${h.delta[1 - myTeam] >= 0 ? "+" : ""}${fa(h.delta[1 - myTeam])}</td>
-    <td>${fa(h.scores[myTeam])} — ${fa(h.scores[1 - myTeam])}</td></tr>`).join("");
+    <td class="total">${fa(h.scores[myTeam])}</td>
+    <td class="total">${fa(h.scores[1 - myTeam])}</td></tr>`).join("");
   const r = state.lastResult;
   const summary = r && ["handEnd", "finished"].includes(state.phase)
-    ? `<p class="scoreSummary">دست ${fa(r.handNumber)}: ${escapeHtml(r.label)} —
-       ما <b>${r.delta[myTeam] >= 0 ? "+" : ""}${fa(r.delta[myTeam])}</b>،
-       حریف <b>${r.delta[1 - myTeam] >= 0 ? "+" : ""}${fa(r.delta[1 - myTeam])}</b><br>
-       مجموع: ما <b>${fa(state.scores[myTeam])}</b> — حریف <b>${fa(state.scores[1 - myTeam])}</b></p>`
+    ? `<div class="summaryGrid">
+        <span class="cell"><small>این دست · ما</small><b>${r.delta[myTeam] >= 0 ? "+" : ""}${fa(r.delta[myTeam])}</b></span>
+        <span class="cell"><small>این دست · حریف</small><b>${r.delta[1 - myTeam] >= 0 ? "+" : ""}${fa(r.delta[1 - myTeam])}</b></span>
+        <span class="cell"><small>مجموع · ما</small><b>${fa(state.scores[myTeam])}</b></span>
+        <span class="cell"><small>مجموع · حریف</small><b>${fa(state.scores[1 - myTeam])}</b></span>
+      </div>`
     : "";
   $("scoresBody").innerHTML = summary + `<table class="scores">
-    <tr><th>دست</th><th>نتیجه</th><th>ما</th><th>حریف</th><th>مجموع</th></tr>
-    ${rows || `<tr><td colspan="5">هنوز دستی بازی نشده</td></tr>`}</table>
-    <p><small>هدف: رسیدن به ۱۱۶۵ یا اختلاف ۱۱۶۵. تیم بالای ۱۰۰۰ فقط وقتی خودش حاکمه امتیاز می‌گیره.</small></p>`;
+    <tr><th>دست</th><th>نتیجه</th><th>ما</th><th>حریف</th><th>مجموع ما</th><th>مجموع حریف</th></tr>
+    ${rows || `<tr><td colspan="6">هنوز دستی بازی نشده</td></tr>`}</table>`;
   const canEdit = state.hostId === playerId &&
     !["playing", "exchange", "ground", "mode"].includes(state.phase);
   $("scoreEdit").classList.toggle("hidden", !canEdit);

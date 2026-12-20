@@ -69,6 +69,7 @@ export function createRoom(code) {
     dealerSeat: null,
     hands: {}, // playerId -> cards (never sent to others)
     ground: [],
+    groundCardIds: [], // کارت‌های زمین که وارد دست حاکم شده‌اند (فقط خودش می‌بیند)
     discard: [],
     bidding: null, // {turnSeat,current:{seat,amount,kind}|null,passed:[seats],bids:[...]}
     hakemSeat: null,
@@ -182,6 +183,7 @@ export function backToLobby(room) {
   room.phase = "lobby";
   room.hands = {};
   room.ground = [];
+  room.groundCardIds = [];
   room.discard = [];
   room.bidding = null;
   room.trick = [];
@@ -199,6 +201,7 @@ function dealHand(room, rng = Math.random) {
     room.hands[p.id] = sortHand(deck.slice(seat * 12, seat * 12 + 12));
   }
   room.ground = deck.slice(48, 52);
+  room.groundCardIds = [];
   room.discard = [];
   room.hakemSeat = null;
   room.contract = null;
@@ -233,6 +236,9 @@ function finishBidding(room) {
     // سرشلم: زمین را می‌بیند ولی عوض نمی‌کند.
     room.phase = "ground";
   } else {
+    // کارت‌های زمین اول وسط میز به حاکم نشان داده می‌شوند و بعد از قاطی‌شدن
+    // با دستش هم با نشان طلایی معلوم‌اند؛ فقط خود حاکم این شناسه‌ها را می‌بیند.
+    room.groundCardIds = room.ground.map((c) => c.id);
     room.hands[hakem.id] = sortHand([...room.hands[hakem.id], ...room.ground]);
     room.ground = [];
     room.phase = "exchange";
@@ -742,6 +748,7 @@ export function publicState(room, viewerId) {
     hand: viewer ? room.hands[viewer.id] || [] : [],
     // زمین فقط برای حاکم سرشلم دیده می‌شود
     ground: isHakem && room.phase === "ground" ? room.ground : null,
+    groundCardIds: isHakem ? room.groundCardIds || [] : [],
     scores: room.scores,
     history: room.history,
     handNumber: room.handNumber,

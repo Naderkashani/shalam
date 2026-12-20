@@ -10,8 +10,8 @@
 <div id="app">
   <!-- صفحه‌ی ورود -->
   <section id="home" class="screen">
-    <h1>🂡 شلم آنلاین</h1>
-    <p class="sub">چهارنفره، تیمی، با قانون‌های خودمون؛ یار روبه‌روته.</p>
+    <div class="homeCards" aria-hidden="true"><span>♠</span><span class="red">♥</span><span class="red">♦</span><span>♣</span></div>
+    <h1>شلم آنلاین</h1>
     <label>اسمت
       <input id="nameInput" maxlength="24" placeholder="مثلاً نادر" autocomplete="name">
     </label>
@@ -28,6 +28,7 @@
     <header id="topbar">
       <div id="scoreBar"></div>
       <div class="topBtns">
+        <button id="soundBtn" title="صدا">🔊</button>
         <button id="scoresBtn" title="جدول امتیاز">📋 جدول</button>
         <button id="chatBtn" title="چت">💬<span id="chatBadge" class="badge hidden"></span></button>
         <button id="leaveBtn" title="خروج">🚪</button>
@@ -40,6 +41,8 @@
       <div id="center"></div>
       <div id="seatLeft" class="seat side"></div>
       <div id="seatBottom" class="seat"></div>
+      <div id="tableFx" class="hidden"></div>
+      <div id="groundFx" class="hidden"></div>
     </div>
     <div id="panel"></div>
     <div id="hand"></div>
@@ -62,7 +65,7 @@
   <div class="sheetHead"><b>📋 جدول امتیاز</b><button data-close="scoresPanel">✕ بستن</button></div>
   <div id="scoresBody"></div>
   <div id="scoreEdit" class="hidden">
-    <p>اصلاح امتیاز (فقط سازنده‌ی اتاق):</p>
+    <p>اصلاح امتیاز</p>
     <div class="chatRow">
       <select id="editTeam"><option value="0">تیم ما</option><option value="1">تیم حریف</option></select>
       <input id="editDelta" type="number" step="5" placeholder="مثلاً ۵۰ یا ‎-۵۰">
