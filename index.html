@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>شلم آنلاین 🂡</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="app">
+  <!-- صفحه‌ی ورود -->
+  <section id="home" class="screen">
+    <h1>🂡 شلم آنلاین</h1>
+    <p class="sub">چهارنفره، تیمی، با قانون‌های خودمون؛ یار روبه‌روته.</p>
+    <label>اسمت
+      <input id="nameInput" maxlength="24" placeholder="مثلاً نادر" autocomplete="name">
+    </label>
+    <button id="createBtn" class="primary big">ساخت اتاق خصوصی</button>
+    <div class="joinRow">
+      <input id="codeInput" maxlength="10" placeholder="کد اتاق" autocapitalize="characters">
+      <button id="joinBtn" class="big">ورود</button>
+    </div>
+    <p id="homeError" class="error"></p>
+  </section>
+
+  <!-- اتاق بازی -->
+  <section id="room" class="screen hidden">
+    <header id="topbar">
+      <div id="scoreBar"></div>
+      <div class="topBtns">
+        <button id="scoresBtn" title="جدول امتیاز">📋 جدول</button>
+        <button id="chatBtn" title="چت">💬<span id="chatBadge" class="badge hidden"></span></button>
+        <button id="leaveBtn" title="خروج">🚪</button>
+      </div>
+    </header>
+    <div id="banner"></div>
+    <div id="table">
+      <div id="seatTop" class="seat"></div>
+      <div id="seatRight" class="seat side"></div>
+      <div id="center"></div>
+      <div id="seatLeft" class="seat side"></div>
+      <div id="seatBottom" class="seat"></div>
+    </div>
+    <div id="panel"></div>
+    <div id="hand"></div>
+  </section>
+</div>
+
+<div id="chatPopup" class="hidden"></div>
+
+<div id="chatPanel" class="sheet hidden">
+  <div class="sheetHead"><b>چت اتاق</b><button data-close="chatPanel">✕</button></div>
+  <div id="chatList"></div>
+  <div class="chatRow">
+    <input id="chatInput" maxlength="240" placeholder="پیام بنویس…">
+    <button id="chatSend" class="primary">بفرست</button>
+  </div>
+</div>
+
+<div id="scoresBackdrop" class="backdrop hidden"></div>
+<div id="scoresPanel" class="sheet modal hidden">
+  <div class="sheetHead"><b>📋 جدول امتیاز</b><button data-close="scoresPanel">✕ بستن</button></div>
+  <div id="scoresBody"></div>
+  <div id="scoreEdit" class="hidden">
+    <p>اصلاح امتیاز (فقط سازنده‌ی اتاق):</p>
+    <div class="chatRow">
+      <select id="editTeam"><option value="0">تیم ما</option><option value="1">تیم حریف</option></select>
+      <input id="editDelta" type="number" step="5" placeholder="مثلاً ۵۰ یا ‎-۵۰">
+      <button id="editBtn" class="primary">ثبت</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+{
+  // Cloudflare Worker: serves the mobile web app and the game API.
+  // All files are flat in the repo root (phone-friendly GitHub upload);
+  // .assetsignore keeps server/config files out of the public assets.
+  // Each room is one Durable Object (SQLite-backed) holding game state.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shalam",
+  "main": "index.js",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GAME_ROOM",
+        "class_name": "GameRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["GameRoom"]
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

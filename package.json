@@ -1,0 +1,19 @@
+{
+  "description": "بازی کارتی شلم، آنلاین برای موبایل روی Cloudflare Workers + Durable Objects",
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "shalam",
+  "private": true,
+  "scripts": {
+    "check": "node --check index.js && node --check game.js && node --check app.js",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "node --test"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}
